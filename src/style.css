@@ -8,7 +8,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #05060a; col
 /* The arrow's tip sits on the element's origin; rotate() turns it about the tip. */
 .arrow svg { position: absolute; left: -14px; top: -6px; fill: var(--c); filter: drop-shadow(0 0 3px #000); overflow: visible; }
 .arrow svg { transform: translateX(-3px); }
-.arrow.edge svg { opacity: 0.8; }
 .marker-label {
   translate: -50% -50%; font-size: 12px; letter-spacing: 0.04em; white-space: nowrap;
   color: color-mix(in srgb, var(--c) 45%, #e8ecf4); text-shadow: 0 0 6px #000, 0 0 2px #000; opacity: 0.85;

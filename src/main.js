@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BODIES, poleVector } from './bodies.js';
 import { AU_KM, centuriesSinceJ2000, planetState, pointOnOrbit } from './orbits.js';
-import { planetTexture, ringTexture, glowTexture } from './textures.js';
+import { ringTexture, glowTexture } from './textures.js';
 
 // ---------------------------------------------------------------------------
 // Rendering approach
@@ -40,7 +40,7 @@ scene.add(sunLight);
 
 // --- Bodies ----------------------------------------------------------------
 const sphereGeo = new THREE.SphereGeometry(1, 64, 32);
-const bodies = BODIES.map((def, i) => {
+const bodies = BODIES.map((def) => {
   const body = { def, world: [0, 0, 0], orbit: null, spin: 0 };
   // tilt: orients the body's pole; spin: rotates it about the pole.
   body.tilt = new THREE.Group();
@@ -58,7 +58,7 @@ const bodies = BODIES.map((def, i) => {
     glow.scale.setScalar(def.radius * 6);
     body.tilt.add(glow);
   } else {
-    material = new THREE.MeshStandardMaterial({ map: planetTexture(def, i), roughness: 0.95, metalness: 0 });
+    material = new THREE.MeshStandardMaterial({ color: new THREE.Color(def.color), roughness: 0.9, metalness: 0 });
   }
   body.mesh = new THREE.Mesh(sphereGeo, material);
   body.mesh.scale.setScalar(def.radius);
@@ -236,8 +236,8 @@ function placeInScene() {
 
 // --- Arrows ----------------------------------------------------------------
 // A planet too small to see is never drawn as a dot (that would look like it
-// was to scale). Instead an arrow points at where it is: from above when it's
-// on screen, from the screen edge when it's off screen.
+// was to scale). Instead an arrow points down at where it is. Only planets
+// within the view get one.
 const markerLayer = document.getElementById('markers');
 for (const b of bodies) {
   const arrow = document.createElement('div');
@@ -255,8 +255,7 @@ for (const b of bodies) {
 const tmpV = new THREE.Vector3();
 function updateArrows(w, h) {
   const pxPerRad = h / 2 / Math.tan((camera.fov * Math.PI) / 360);
-  // Arrows stay inside this box; the bottom leaves room for the HUD text.
-  const L = 26, T = 26, Rt = w - 26, B = h - 64;
+  const L = 8, T = 8, Rt = w - 8, B = h - 8;
   const placed = [];
   for (const b of bodies) {
     // Camera-space position: x right, y up, -z forward.
@@ -273,22 +272,9 @@ function updateArrows(w, h) {
         x = sx; y = sy; angle = 90; lx = x; ly = y - 30; onScreen = true;
       }
     }
-    if (!onScreen) {
-      // Direction from the screen centre towards the planet, then clamp to the edge.
-      let dx = tmpV.x, dy = -tmpV.y;
-      if (tmpV.z < 0) { dx = tmpV.x / -tmpV.z; dy = -tmpV.y / -tmpV.z; }
-      const len = Math.hypot(dx, dy) || 1;
-      dx /= len; dy /= len;
-      const sxMax = (dx > 0 ? Rt - w / 2 : w / 2 - L) / Math.abs(dx || 1e-9);
-      const syMax = (dy > 0 ? B - h / 2 : h / 2 - T) / Math.abs(dy || 1e-9);
-      const s = Math.min(sxMax, syMax);
-      x = w / 2 + dx * s; y = h / 2 + dy * s;
-      angle = (Math.atan2(dy, dx) * 180) / Math.PI;
-      lx = x - dx * 34; ly = y - dy * 22;
-    }
+    if (!onScreen) { hide(b); continue; }
     b.arrow.style.display = '';
     b.arrow.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(${angle.toFixed(1)}deg)`;
-    b.arrow.classList.toggle('edge', !onScreen);
     const crowded = placed.some(([px, py]) => Math.abs(px - lx) < 64 && Math.abs(py - ly) < 16);
     b.label.style.display = crowded ? 'none' : '';
     b.label.style.transform = `translate(${lx.toFixed(1)}px, ${ly.toFixed(1)}px)`;
