@@ -3,7 +3,7 @@
 A true-to-scale, zoomable model of the Sun and planets that runs in the browser.
 
 - Planet positions come from simple Keplerian orbital elements (close to reality, not ephemeris-grade).
-- Sizes and distances are true scale; zoom smoothly from the whole system down to a single planet.
+- Sizes and distances are true scale; pan and zoom freely from the whole system down to a single planet.
 - Built with [three.js](https://threejs.org) (vendored in `lib/`, MIT licence), no build step.
 
 ## Run it
@@ -18,6 +18,7 @@ then open http://localhost:8000.
 
 ## Controls
 
-- Scroll or pinch to zoom, drag to rotate
-- Click a planet's name, or press 0–8, to fly to it
-- Space pauses, `,` and `.` change time speed, `t` jumps back to today
+- Scroll or pinch to zoom into whatever is in the middle of the screen
+- Drag to pan, right-drag or shift-drag to rotate (two-finger twist on touch)
+- Planets too small to see are marked by an arrow, never by a dot
+- Space pauses, `,` and `.` change time speed (starts in real time), `t` jumps back to now

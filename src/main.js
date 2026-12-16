@@ -10,14 +10,20 @@ import { planetTexture, ringTexture, glowTexture } from './textures.js';
 // "4.5 billion km to Neptune" and "a few km of detail" at once, so the camera
 // sits at the origin and every object is placed relative to it each frame,
 // with the subtraction done in JS doubles (a "floating origin"). A
-// logarithmic depth buffer covers the 1 km .. 10^12 km depth range.
+// logarithmic depth buffer covers the huge depth range.
+//
+// The view is free: you pan and zoom wherever you like, nothing locks onto a
+// planet. Zoom always heads for the middle of the screen.
 // ---------------------------------------------------------------------------
 
 const ORBIT_SEGMENTS = 1024;
-const MAX_DIST = 2.5e10;          // ~170 AU, room to see the whole system
+const MAX_DIST = 2.5e10;          // ~170 AU
+const MIN_DIST_EMPTY = 1000;      // km, when there's nothing under the centre
 const DAY_MS = 86_400_000;
-const SPEEDS = [-365, -30, -7, -1, 0, 1 / 24, 1, 7, 30, 365]; // days per second
-const START_SPEED_INDEX = 6;
+const SPEEDS = [-365, -30, -7, -1, -1 / 24, 0, 1 / 86_400, 1 / 24, 1, 7, 30, 365]; // days per second
+const START_SPEED_INDEX = SPEEDS.indexOf(1 / 86_400); // real time
+const ARROW_BELOW_PX = 2.5;       // planets smaller than this (radius, px) get an arrow instead
+const CENTER_SNAP_PX = 10;        // a planet this close to the screen centre is what zoom aims at
 
 const canvas = document.getElementById('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
@@ -25,38 +31,15 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#02030a');
+scene.background = new THREE.Color('#05060a');
 const camera = new THREE.PerspectiveCamera(45, 1, 1, 1e12);
 
 scene.add(new THREE.AmbientLight(0xbfd0ff, 0.07));
 const sunLight = new THREE.PointLight(0xfff4e0, 3.2, 0, 0);
 scene.add(sunLight);
 
-// --- Stars -----------------------------------------------------------------
-{
-  const N = 6000, R = 5e11;
-  const pos = new Float32Array(N * 3), col = new Float32Array(N * 3);
-  const c = new THREE.Color();
-  for (let i = 0; i < N; i++) {
-    const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2, s = Math.sqrt(1 - u * u);
-    pos.set([R * s * Math.cos(th), R * u, R * s * Math.sin(th)], i * 3);
-    const b = 0.25 + Math.pow(Math.random(), 4) * 0.75;
-    c.setHSL(0.55 + Math.random() * 0.15 - (Math.random() < 0.3 ? 0.5 : 0), 0.35, b);
-    col.set([c.r, c.g, c.b], i * 3);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const stars = new THREE.Points(geo, new THREE.PointsMaterial({
-    size: 1.6, sizeAttenuation: false, vertexColors: true, depthWrite: false,
-  }));
-  stars.renderOrder = -1;
-  scene.add(stars); // the camera never moves, so the stars stay infinitely far away
-}
-
 // --- Bodies ----------------------------------------------------------------
 const sphereGeo = new THREE.SphereGeometry(1, 64, 32);
-const glowTex = glowTexture();
 const bodies = BODIES.map((def, i) => {
   const body = { def, world: [0, 0, 0], orbit: null, spin: 0 };
   // tilt: orients the body's pole; spin: rotates it about the pole.
@@ -68,10 +51,12 @@ const bodies = BODIES.map((def, i) => {
   let material;
   if (def.id === 'sun') {
     material = new THREE.MeshBasicMaterial({ color: new THREE.Color('#fff1c9') });
-    body.glow = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true,
+    // Corona glow at a fixed physical size, so it never suggests a bigger Sun.
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTexture(), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true,
     }));
-    scene.add(body.glow);
+    glow.scale.setScalar(def.radius * 6);
+    body.tilt.add(glow);
   } else {
     material = new THREE.MeshStandardMaterial({ map: planetTexture(def, i), roughness: 0.95, metalness: 0 });
   }
@@ -112,7 +97,7 @@ function makeOrbitLine(color) {
     const u = -1 + (2 * k) / ORBIT_SEGMENTS;
     us[k] = u * u * u;
     // Bright trail behind the planet, fading around the orbit; dimmer ahead.
-    const a = us[k] <= 0 ? 0.08 + 0.62 * (1 + us[k]) ** 2 : 0.08 + 0.22 * (1 - us[k]) ** 2;
+    const a = us[k] <= 0 ? 0.08 + 0.5 * (1 + us[k]) ** 2 : 0.08 + 0.18 * (1 - us[k]) ** 2;
     colors.set([c.r, c.g, c.b, a], k * 4);
   }
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
@@ -153,72 +138,86 @@ function writeOrbitGeometry(b) {
   line.geometry.attributes.position.needsUpdate = true;
 }
 
-// --- Camera rig ------------------------------------------------------------
+// --- Free camera -----------------------------------------------------------
+// The camera looks at `center` from `dist` away. Panning slides the centre
+// across the screen plane, zoom changes dist, rotating orbits around centre.
 const view = {
-  focus: 0,                    // index into bodies
-  dist: 6e9, distTarget: 6e9,  // km from the focus
-  yaw: 0.6, pitch: 0.55, yawTarget: 0.6, pitchTarget: 0.55,
-  flight: null,                // transition between focus bodies
+  center: [0, 0, 0],
+  dist: 6e9, distTarget: 6e9, minDist: MIN_DIST_EMPTY,
+  yaw: 0.6, pitch: 0.9, yawTarget: 0.6, pitchTarget: 0.9,
   camWorld: [0, 0, 0],
+  forward: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(),
 };
 
-function minDist(i) { return bodies[i].def.radius * 1.25; }
-
-function focusOn(i) {
-  if (i === view.focus && !view.flight) return;
-  const from = currentFocusPoint();
-  const to = bodies[i].world;
-  const sep = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
-  const d0 = view.dist;
-  const d1 = i === 0 ? Math.max(view.distTarget, 3e8) : bodies[i].def.radius * 6;
-  const bump = Math.max(0, Math.log((sep * 0.5) / Math.max(d0, d1)));
-  view.flight = { from, to: i, t: 0, d0, bump, duration: 1.2 + Math.min(1.4, bump * 0.12) };
-  if (i !== 0) {
-    // Arrive looking at the sunlit side, a little off to one side.
-    const yaw = Math.atan2(-to[0], -to[2]) + 0.7;
-    view.yawTarget = yaw + Math.round((view.yaw - yaw) / (2 * Math.PI)) * 2 * Math.PI;
-    view.pitchTarget = 0.3;
-  }
-  view.focus = i;
-  view.distTarget = d1;
+function viewDir() {
+  const cp = Math.cos(view.pitch);
+  return [cp * Math.sin(view.yaw), Math.sin(view.pitch), cp * Math.cos(view.yaw)];
 }
-
-function currentFocusPoint() {
-  const target = bodies[view.focus].world;
-  const f = view.flight;
-  if (!f) return target.slice();
-  const s = ease(f.t);
-  return [0, 1, 2].map((k) => f.from[k] + (target[k] - f.from[k]) * s);
-}
-
-function ease(t) { return t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2; }
 
 function updateCamera(dt) {
-  const k = 1 - Math.exp(-dt * 9);
+  const k = 1 - Math.exp(-dt * 10);
   view.yaw += (view.yawTarget - view.yaw) * k;
   view.pitch += (view.pitchTarget - view.pitch) * k;
+  view.dist = Math.exp(Math.log(view.dist) + (Math.log(view.distTarget) - Math.log(view.dist)) * k);
 
-  if (view.flight) {
-    const f = view.flight;
-    f.t = Math.min(1, f.t + dt / f.duration);
-    const s = ease(f.t);
-    const logD = Math.log(f.d0) + (Math.log(view.distTarget) - Math.log(f.d0)) * s + f.bump * Math.sin(Math.PI * s);
-    view.dist = Math.exp(logD);
-    if (f.t >= 1) view.flight = null;
-  } else {
-    view.dist = Math.exp(Math.log(view.dist) + (Math.log(view.distTarget) - Math.log(view.dist)) * k);
-  }
-
-  const focus = currentFocusPoint();
-  const cp = Math.cos(view.pitch);
-  const dir = [cp * Math.sin(view.yaw), Math.sin(view.pitch), cp * Math.cos(view.yaw)];
-  view.camWorld = focus.map((v, i) => v + dir[i] * view.dist);
+  const dir = viewDir();
+  view.camWorld = view.center.map((v, i) => v + dir[i] * view.dist);
   camera.position.set(0, 0, 0);
   camera.up.set(0, 1, 0);
   camera.lookAt(-dir[0], -dir[1], -dir[2]);
-  // Near plane scales with distance so close-ups never clip.
-  camera.near = Math.max(0.01, view.dist * 1e-4);
+  camera.near = Math.max(0.01, view.dist * 1e-3);
   camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+  camera.matrixWorld.extractBasis(view.right, view.up, view.forward);
+  view.forward.negate();
+}
+
+/** km per screen pixel at the centre's depth. */
+function kmPerPixel() {
+  return (2 * view.dist * Math.tan((camera.fov * Math.PI) / 360)) / window.innerHeight;
+}
+
+function pan(dxPx, dyPx) {
+  const s = kmPerPixel();
+  for (let i = 0; i < 3; i++) {
+    view.center[i] += (-dxPx * view.right.getComponent(i) + dyPx * view.up.getComponent(i)) * s;
+  }
+}
+
+/**
+ * Zoom aims at whatever sits in the middle of the screen. If a planet is
+ * there, move the pivot to its depth (the camera doesn't move, so there's no
+ * jump) so zooming in actually reaches it instead of sliding past.
+ */
+function reanchor() {
+  const cam = view.camWorld, f = view.forward;
+  const pxPerRad = window.innerHeight / 2 / Math.tan((camera.fov * Math.PI) / 360);
+  let best = null;
+  for (const b of bodies) {
+    const rel = [b.world[0] - cam[0], b.world[1] - cam[1], b.world[2] - cam[2]];
+    const depth = rel[0] * f.x + rel[1] * f.y + rel[2] * f.z;
+    if (depth <= 0) continue;
+    const d2 = rel[0] ** 2 + rel[1] ** 2 + rel[2] ** 2;
+    const perp = Math.sqrt(Math.max(0, d2 - depth * depth));
+    const R = b.def.radius;
+    const perpPx = (perp / depth) * pxPerRad, rPx = (R / depth) * pxPerRad;
+    if (perpPx > Math.max(CENTER_SNAP_PX, rPx)) continue;
+    let t, min;
+    if (perp < R) { t = depth - Math.sqrt(R * R - perp * perp); min = Math.max(R * 0.04, 30); }
+    else { t = depth; min = R * 0.5; }
+    if (!best || t < best.t) best = { t, min };
+  }
+  const t = best ? best.t : view.dist;
+  const ratio = view.distTarget / view.dist;
+  view.center = cam.map((v, i) => v + f.getComponent(i) * t);
+  view.dist = t;
+  view.distTarget = t * ratio;
+  view.minDist = best ? best.min : MIN_DIST_EMPTY;
+}
+
+function zoomBy(factor) {
+  reanchor();
+  view.distTarget = clamp(view.distTarget * factor, view.minDist, MAX_DIST);
 }
 
 function placeInScene() {
@@ -233,57 +232,80 @@ function placeInScene() {
     }
   }
   sunLight.position.copy(sun.tilt.position);
-  // The glow keeps a minimum on-screen size so the Sun reads from far away.
-  const dSun = sun.tilt.position.length();
-  sun.glow.position.copy(sun.tilt.position);
-  sun.glow.scale.setScalar(Math.max(sun.def.radius * 7, dSun * 0.06));
 }
 
-// --- Labels ------------------------------------------------------------------
-const labelLayer = document.getElementById('labels');
+// --- Arrows ----------------------------------------------------------------
+// A planet too small to see is never drawn as a dot (that would look like it
+// was to scale). Instead an arrow points at where it is: from above when it's
+// on screen, from the screen edge when it's off screen.
+const markerLayer = document.getElementById('markers');
 for (const b of bodies) {
-  const el = document.createElement('button');
-  el.className = 'label';
-  el.style.setProperty('--c', b.def.color);
-  el.innerHTML = `<span class="dot"></span><span class="name">${b.def.name}</span>`;
-  el.addEventListener('click', () => focusOn(bodies.indexOf(b)));
-  labelLayer.appendChild(el);
-  b.label = el;
+  const arrow = document.createElement('div');
+  arrow.className = 'arrow';
+  arrow.style.setProperty('--c', b.def.color);
+  arrow.innerHTML = '<svg viewBox="0 0 14 12" width="14" height="12"><path d="M0 0 L14 6 L0 12 L4 6 Z"/></svg>';
+  const label = document.createElement('div');
+  label.className = 'marker-label';
+  label.style.setProperty('--c', b.def.color);
+  label.textContent = b.def.name;
+  markerLayer.append(arrow, label);
+  b.arrow = arrow; b.label = label;
 }
 
 const tmpV = new THREE.Vector3();
-function updateLabels(w, h) {
-  const placed = [];
+function updateArrows(w, h) {
   const pxPerRad = h / 2 / Math.tan((camera.fov * Math.PI) / 360);
-  // Draw order of priority: focused body, Sun, then the big planets first.
-  const order = [...bodies].sort((a, b) =>
-    (b === bodies[view.focus]) - (a === bodies[view.focus]) || b.def.radius - a.def.radius);
-  for (const b of order) {
-    tmpV.copy(b.tilt.position);
+  // Arrows stay inside this box; the bottom leaves room for the HUD text.
+  const L = 26, T = 26, Rt = w - 26, B = h - 64;
+  const placed = [];
+  for (const b of bodies) {
+    // Camera-space position: x right, y up, -z forward.
+    tmpV.copy(b.tilt.position).applyMatrix4(camera.matrixWorldInverse);
     const dist = tmpV.length();
-    tmpV.project(camera);
-    const onScreen = tmpV.z < 1 && Math.abs(tmpV.x) < 1.05 && Math.abs(tmpV.y) < 1.05;
-    if (!onScreen) { b.label.style.display = 'none'; continue; }
-    const x = (tmpV.x * 0.5 + 0.5) * w, y = (-tmpV.y * 0.5 + 0.5) * h;
     const rPx = (b.def.radius / dist) * pxPerRad;
-    const crowded = placed.some(([px, py]) => Math.abs(px - x) < 70 && Math.abs(py - y) < 18);
-    b.label.style.display = '';
-    b.label.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-    b.label.classList.toggle('tiny', rPx < 3);
-    b.label.classList.toggle('hidden-name', crowded);
-    b.label.style.setProperty('--r', `${Math.max(rPx, 3).toFixed(1)}px`);
-    if (!crowded) placed.push([x, y]);
+    if (rPx >= ARROW_BELOW_PX) { hide(b); continue; }
+
+    let x, y, angle, lx, ly, onScreen = false;
+    if (tmpV.z < 0) {
+      const sx = (tmpV.x / -tmpV.z) * pxPerRad + w / 2;
+      const sy = (-tmpV.y / -tmpV.z) * pxPerRad + h / 2;
+      if (sx > L && sx < Rt && sy > T && sy < B) {
+        x = sx; y = sy; angle = 90; lx = x; ly = y - 30; onScreen = true;
+      }
+    }
+    if (!onScreen) {
+      // Direction from the screen centre towards the planet, then clamp to the edge.
+      let dx = tmpV.x, dy = -tmpV.y;
+      if (tmpV.z < 0) { dx = tmpV.x / -tmpV.z; dy = -tmpV.y / -tmpV.z; }
+      const len = Math.hypot(dx, dy) || 1;
+      dx /= len; dy /= len;
+      const sxMax = (dx > 0 ? Rt - w / 2 : w / 2 - L) / Math.abs(dx || 1e-9);
+      const syMax = (dy > 0 ? B - h / 2 : h / 2 - T) / Math.abs(dy || 1e-9);
+      const s = Math.min(sxMax, syMax);
+      x = w / 2 + dx * s; y = h / 2 + dy * s;
+      angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+      lx = x - dx * 34; ly = y - dy * 22;
+    }
+    b.arrow.style.display = '';
+    b.arrow.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(${angle.toFixed(1)}deg)`;
+    b.arrow.classList.toggle('edge', !onScreen);
+    const crowded = placed.some(([px, py]) => Math.abs(px - lx) < 64 && Math.abs(py - ly) < 16);
+    b.label.style.display = crowded ? 'none' : '';
+    b.label.style.transform = `translate(${lx.toFixed(1)}px, ${ly.toFixed(1)}px)`;
+    if (!crowded) placed.push([lx, ly]);
   }
+  function hide(b) { b.arrow.style.display = 'none'; b.label.style.display = 'none'; }
 }
 
 // --- HUD -------------------------------------------------------------------
 const hudDate = document.getElementById('date');
 const hudSpeed = document.getElementById('speed');
-const hudFocus = document.getElementById('focus');
+const hudScale = document.getElementById('scale');
 function formatSpeed(dps) {
   if (dps === 0) return 'paused';
   const a = Math.abs(dps), sign = dps < 0 ? '−' : '';
-  if (a < 1) return `${sign}${Math.round(a * 24)} hour / s`;
+  if (a === 1 / 86_400) return 'real time';
+  if (a < 1) return `${sign}1 hour / s`;
   if (a === 1) return `${sign}1 day / s`;
   if (a === 7) return `${sign}1 week / s`;
   if (a === 30) return `${sign}1 month / s`;
@@ -296,56 +318,64 @@ function formatDist(km) {
 }
 function updateHud() {
   const d = new Date(simTime);
-  hudDate.textContent = d.toISOString().slice(0, 10);
+  hudDate.textContent = `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)} UTC`;
   hudSpeed.textContent = formatSpeed(SPEEDS[speedIndex]);
-  const b = bodies[view.focus];
-  const toSurface = Math.max(0, view.dist - b.def.radius);
-  hudFocus.textContent = `${b.def.name} · ${formatDist(toSurface)} away`;
+  hudScale.textContent = `view ≈ ${formatDist(kmPerPixel() * window.innerWidth)} across`;
 }
 
 // --- Input -----------------------------------------------------------------
+// Left drag pans, right drag (or shift + drag) rotates, wheel zooms to centre.
+// Touch: one finger pans, two fingers pinch to zoom and twist to rotate.
 const pointers = new Map();
-let pinchStart = null;
+let gesture = null;
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
   canvas.setPointerCapture(e.pointerId);
-  pointers.set(e.pointerId, [e.clientX, e.clientY]);
-  if (pointers.size === 2) {
-    const [a, b] = [...pointers.values()];
-    pinchStart = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), dist: view.distTarget };
-  }
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, rotate: e.button === 2 || e.shiftKey });
+  if (pointers.size === 2) gesture = twoFinger();
 });
 canvas.addEventListener('pointermove', (e) => {
-  const prev = pointers.get(e.pointerId);
-  if (!prev) return;
-  const cur = [e.clientX, e.clientY];
-  pointers.set(e.pointerId, cur);
+  const p = pointers.get(e.pointerId);
+  if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  p.x = e.clientX; p.y = e.clientY;
   if (pointers.size === 1) {
-    view.yawTarget -= (cur[0] - prev[0]) * 0.005;
-    view.pitchTarget = clamp(view.pitchTarget + (cur[1] - prev[1]) * 0.005, -1.5, 1.5);
-  } else if (pointers.size === 2 && pinchStart) {
-    const [a, b] = [...pointers.values()];
-    const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-    setDistTarget(pinchStart.dist * (pinchStart.d / Math.max(d, 1)));
+    if (p.rotate) rotate(dx, dy);
+    else pan(dx, dy);
+  } else if (pointers.size === 2 && gesture) {
+    const g = twoFinger();
+    zoomBy(gesture.d / Math.max(g.d, 1));
+    view.yawTarget -= g.a - gesture.a;
+    view.pitchTarget = clamp(view.pitchTarget + (g.cy - gesture.cy) * 0.005, -1.55, 1.55);
+    gesture = g;
   }
 });
-const release = (e) => { pointers.delete(e.pointerId); if (pointers.size < 2) pinchStart = null; };
+const release = (e) => { pointers.delete(e.pointerId); gesture = pointers.size === 2 ? twoFinger() : null; };
 canvas.addEventListener('pointerup', release);
 canvas.addEventListener('pointercancel', release);
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   const delta = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
-  setDistTarget(view.distTarget * Math.exp(delta * 0.0015));
+  zoomBy(Math.exp(delta * 0.0015));
 }, { passive: false });
 
-function setDistTarget(d) { view.distTarget = clamp(d, minDist(view.focus), MAX_DIST); }
+function twoFinger() {
+  const [a, b] = [...pointers.values()];
+  return { d: Math.hypot(a.x - b.x, a.y - b.y), a: Math.atan2(b.y - a.y, b.x - a.x), cy: (a.y + b.y) / 2 };
+}
+function rotate(dx, dy) {
+  view.yawTarget -= dx * 0.005;
+  view.pitchTarget = clamp(view.pitchTarget + dy * 0.005, -1.55, 1.55);
+}
 function clamp(x, a, b) { return Math.min(b, Math.max(a, x)); }
 
 window.addEventListener('keydown', (e) => {
-  if (e.key >= '0' && e.key <= '8') focusOn(Number(e.key));
-  else if (e.key === ' ') { speedIndex = SPEEDS[speedIndex] === 0 ? START_SPEED_INDEX : SPEEDS.indexOf(0); e.preventDefault(); }
+  if (e.key === ' ') { speedIndex = SPEEDS[speedIndex] === 0 ? START_SPEED_INDEX : SPEEDS.indexOf(0); e.preventDefault(); }
   else if (e.key === '.' || e.key === '>') speedIndex = Math.min(SPEEDS.length - 1, speedIndex + 1);
   else if (e.key === ',' || e.key === '<') speedIndex = Math.max(0, speedIndex - 1);
   else if (e.key === 't') simTime = Date.now();
+  else if (e.key === '+' || e.key === '=') zoomBy(0.7);
+  else if (e.key === '-' || e.key === '_') zoomBy(1 / 0.7);
 });
 
 // --- Main loop -------------------------------------------------------------
@@ -367,7 +397,7 @@ function frame(now) {
   updateCamera(dt);
   placeInScene();
   renderer.render(scene, camera);
-  updateLabels(window.innerWidth, window.innerHeight);
+  updateArrows(window.innerWidth, window.innerHeight);
   updateHud();
   requestAnimationFrame(frame);
 }
@@ -375,4 +405,4 @@ updateBodies();
 requestAnimationFrame(frame);
 
 // Handy for debugging from the console.
-window.solar = { view, bodies, focusOn, setDistTarget, renderer };
+window.solar = { view, bodies, zoomBy, pan, renderer };

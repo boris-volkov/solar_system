@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Solar System</title>
-  <meta name="claude:search" content="A true-to-scale 3D model of the Sun and eight planets on their real orbits. Scroll to zoom from the whole solar system down to a single planet, drag to rotate, and click a planet to fly to it. Dark space scene with glowing Sun, coloured orbit trails and labels; like an orrery or planetarium.">
+  <meta name="claude:search" content="A true-to-scale 3D model of the Sun and eight planets on their real orbits. Pan and zoom freely from the whole solar system down to a single planet; arrows point to planets too small to see. Minimal dark scene with a glowing Sun and coloured orbit trails; like an orrery or planetarium.">
   <link rel="stylesheet" href="src/style.css">
   <script type="importmap">
     { "imports": { "three": "./lib/three.module.min.js" } }
@@ -12,14 +12,14 @@
 </head>
 <body>
   <canvas id="scene"></canvas>
-  <div id="labels"></div>
+  <div id="markers"></div>
   <div id="hud">
-    <div id="focus"></div>
+    <div id="scale"></div>
     <div><span id="date"></span> · <span id="speed"></span></div>
   </div>
   <div id="help">
-    scroll / pinch to zoom · drag to rotate · click a name or press 0–8 to fly there<br>
-    space pause · , . time speed · t today
+    scroll / pinch to zoom into the centre · drag to pan · right-drag or shift-drag to rotate<br>
+    space pause · , . time speed · t now
   </div>
   <script type="module" src="src/main.js"></script>
 </body>
