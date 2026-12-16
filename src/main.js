@@ -100,7 +100,7 @@ for (const def of MOONS) {
   body.tilt.add(body.mesh);
   body.frame = moonFrame(def, parent);
   body.phase0 = def.id === 'moon' ? 0 : hash(def.id) * 2 * Math.PI;
-  body.orbit = makeOrbitLine(def.color, 0.6);
+  body.orbit = makeOrbitLine(def.color, 0.75);
   bodies.push(body);
 }
 
@@ -136,8 +136,8 @@ function makeOrbitLine(color, brightness = 1) {
     // so the line still passes through the planet when zoomed all the way in.
     const u = -1 + (2 * k) / ORBIT_SEGMENTS;
     us[k] = u * u * u;
-    // Bright trail behind the planet, fading around the orbit; dimmer ahead.
-    const a = us[k] <= 0 ? 0.08 + 0.5 * (1 + us[k]) ** 2 : 0.08 + 0.18 * (1 - us[k]) ** 2;
+    // Evenly solid all the way round, a touch brighter right at the body.
+    const a = 0.42 + 0.18 * (1 - Math.abs(us[k])) ** 6;
     colors.set([c.r, c.g, c.b, a * brightness], k * 4);
   }
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
