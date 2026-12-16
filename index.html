@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Solar System</title>
+  <link rel="stylesheet" href="src/style.css">
+  <script type="importmap">
+    { "imports": { "three": "./lib/three.module.min.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div id="labels"></div>
+  <div id="hud">
+    <div id="focus"></div>
+    <div><span id="date"></span> · <span id="speed"></span></div>
+  </div>
+  <div id="help">
+    scroll / pinch to zoom · drag to rotate · click a name or press 0–8 to fly there<br>
+    space pause · , . time speed · t today
+  </div>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

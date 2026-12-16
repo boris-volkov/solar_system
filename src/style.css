@@ -1,0 +1,37 @@
+:root { color-scheme: dark; font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #02030a; color: #d8deea; }
+#scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+#scene:active { cursor: grabbing; }
+
+#labels { position: fixed; inset: 0; pointer-events: none; }
+.label {
+  position: absolute; left: 0; top: 0; pointer-events: auto;
+  display: flex; align-items: center; gap: 6px;
+  margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit;
+  font-size: 12px; letter-spacing: 0.04em; cursor: pointer; white-space: nowrap;
+  /* Anchor the label's dot on the body's centre. */
+  translate: -4px -50%;
+}
+.label .dot {
+  width: 8px; height: 8px; border-radius: 50%; flex: none;
+  background: var(--c); box-shadow: 0 0 8px var(--c); opacity: 0;
+  transition: opacity 0.25s;
+}
+.label.tiny .dot { opacity: 1; }
+.label .name {
+  /* Sit just outside the planet's edge when it's visible as a disc. */
+  margin-left: calc(var(--r) - 4px);
+  color: color-mix(in srgb, var(--c) 45%, #e8ecf4);
+  text-shadow: 0 0 6px #000, 0 0 2px #000;
+  opacity: 0.85; transition: opacity 0.25s;
+}
+.label:hover .name { opacity: 1; text-decoration: underline; }
+.label.hidden-name .name { opacity: 0; pointer-events: none; }
+
+#hud, #help {
+  position: fixed; left: 16px; font-size: 13px; line-height: 1.5;
+  text-shadow: 0 0 6px #000; pointer-events: none;
+}
+#hud { bottom: 16px; }
+#hud #focus { font-size: 16px; font-weight: 500; color: #f2f4f8; }
+#help { right: 16px; left: auto; bottom: 16px; text-align: right; color: #7f889b; font-size: 12px; }
