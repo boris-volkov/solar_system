@@ -8,7 +8,7 @@ export const BODIES = [
   { id: 'earth',   name: 'Earth',   radius: 6_371.0, color: '#4a86d0', rotation: 23.934,  pole: [0, 90],         style: 'earth' },
   { id: 'mars',    name: 'Mars',    radius: 3_389.5, color: '#c8623a', rotation: 24.623,  pole: [317.68, 52.89] },
   { id: 'jupiter', name: 'Jupiter', radius: 69_911,  color: '#d7b48c', rotation: 9.925,   pole: [268.06, 64.50] },
-  { id: 'saturn',  name: 'Saturn',  radius: 58_232,  color: '#e4d09c', rotation: 10.656,  pole: [40.59, 83.54], 
+  { id: 'saturn',  name: 'Saturn',  radius: 58_232,  color: '#e4d09c', rotation: 10.656,  pole: [40.59, 83.54],
     rings: { inner: 74_500, outer: 140_220 } },
   { id: 'uranus',  name: 'Uranus',  radius: 25_362,  color: '#a6dde6', rotation: -17.24,  pole: [257.31, -15.18] },
   { id: 'neptune', name: 'Neptune', radius: 24_622,  color: '#4f74e0', rotation: 16.11,   pole: [299.36, 43.46] },
