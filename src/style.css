@@ -21,3 +21,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #05060a; col
 #hud { bottom: 16px; }
 #hud #scale { font-size: 15px; font-weight: 500; color: #f2f4f8; }
 #help { right: 16px; left: auto; bottom: 16px; text-align: right; color: #7f889b; font-size: 12px; }
+
+/* Marks the screen centre, which is where zoom heads. */
+#crosshair {
+  position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; translate: -50% -50%;
+  pointer-events: none; opacity: 0.55;
+  background:
+    linear-gradient(#cfd6e4, #cfd6e4) center top / 1px 7px no-repeat,
+    linear-gradient(#cfd6e4, #cfd6e4) center bottom / 1px 7px no-repeat,
+    linear-gradient(#cfd6e4, #cfd6e4) left center / 7px 1px no-repeat,
+    linear-gradient(#cfd6e4, #cfd6e4) right center / 7px 1px no-repeat;
+}

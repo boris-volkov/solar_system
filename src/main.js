@@ -155,7 +155,7 @@ function viewDir() {
 }
 
 function updateCamera(dt) {
-  const k = 1 - Math.exp(-dt * 10);
+  const k = 1 - Math.exp(-dt * 6);
   view.yaw += (view.yawTarget - view.yaw) * k;
   view.pitch += (view.pitchTarget - view.pitch) * k;
   view.dist = Math.exp(Math.log(view.dist) + (Math.log(view.distTarget) - Math.log(view.dist)) * k);
@@ -355,8 +355,9 @@ canvas.addEventListener('pointerup', release);
 canvas.addEventListener('pointercancel', release);
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
-  const delta = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
-  zoomBy(Math.exp(delta * 0.0015));
+  // Clamp each event so a fast trackpad flick can't jump several orders of magnitude.
+  const delta = clamp(e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY, -100, 100);
+  zoomBy(Math.exp(delta * 0.0008));
 }, { passive: false });
 
 function twoFinger() {
@@ -374,8 +375,8 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === '.' || e.key === '>') speedIndex = Math.min(SPEEDS.length - 1, speedIndex + 1);
   else if (e.key === ',' || e.key === '<') speedIndex = Math.max(0, speedIndex - 1);
   else if (e.key === 't') simTime = Date.now();
-  else if (e.key === '+' || e.key === '=') zoomBy(0.7);
-  else if (e.key === '-' || e.key === '_') zoomBy(1 / 0.7);
+  else if (e.key === '+' || e.key === '=') zoomBy(0.85);
+  else if (e.key === '-' || e.key === '_') zoomBy(1 / 0.85);
 });
 
 // --- Main loop -------------------------------------------------------------
