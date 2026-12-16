@@ -5,13 +5,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #05060a; col
 
 #markers { position: fixed; inset: 0; pointer-events: none; }
 .arrow, .marker-label { position: absolute; left: 0; top: 0; will-change: transform; }
-/* The arrow's tip sits on the element's origin; rotate() turns it about the tip. */
-.arrow svg { position: absolute; left: -14px; top: -6px; fill: var(--c); filter: drop-shadow(0 0 3px #000); overflow: visible; }
-.arrow svg { transform: translateX(-3px); }
+.arrow { width: 0; height: 0; }
+/* The arrow's tip sits just above the element's origin, which is on the body. */
+.arrow svg { position: absolute; left: -6px; top: -17px; width: 12px; height: 14px; fill: var(--c); filter: drop-shadow(0 0 3px #000); }
+.arrow.moon svg { left: -4.5px; top: -13px; width: 9px; height: 10.5px; }
 .marker-label {
   translate: -50% -50%; font-size: 12px; letter-spacing: 0.04em; white-space: nowrap;
   color: color-mix(in srgb, var(--c) 45%, #e8ecf4); text-shadow: 0 0 6px #000, 0 0 2px #000; opacity: 0.85;
 }
+.marker-label.moon { font-size: 11px; opacity: 0.7; }
 
 #hud, #help {
   position: fixed; left: 16px; font-size: 13px; line-height: 1.5;

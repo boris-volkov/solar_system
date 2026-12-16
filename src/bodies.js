@@ -27,3 +27,30 @@ export function poleVector([raDeg, decDeg]) {
   const ez = -y * Math.sin(OBLIQUITY) + z * Math.cos(OBLIQUITY);
   return [x, ez, -ey];
 }
+
+// Major moons on simple circular orbits. a = orbit radius (km), period in days
+// (negative = retrograde). Most orbit in their planet's equatorial plane; the
+// Moon gets its own inclined orbit (see main.js). Starting phases other than
+// the Moon's are arbitrary.
+export const MOONS = [
+  { id: 'moon',      parent: 'earth',   name: 'Moon',      radius: 1_737.4, a: 384_400,   period: 27.321661, color: '#c9c5bd' },
+  { id: 'phobos',    parent: 'mars',    name: 'Phobos',    radius: 11.3,    a: 9_376,     period: 0.31891,   color: '#8f8279' },
+  { id: 'deimos',    parent: 'mars',    name: 'Deimos',    radius: 6.2,     a: 23_463,    period: 1.26244,   color: '#a8998a' },
+  { id: 'io',        parent: 'jupiter', name: 'Io',        radius: 1_821.6, a: 421_700,   period: 1.769138,  color: '#e5cf62' },
+  { id: 'europa',    parent: 'jupiter', name: 'Europa',    radius: 1_560.8, a: 671_034,   period: 3.551181,  color: '#d8c8aa' },
+  { id: 'ganymede',  parent: 'jupiter', name: 'Ganymede',  radius: 2_634.1, a: 1_070_412, period: 7.154553,  color: '#a39887' },
+  { id: 'callisto',  parent: 'jupiter', name: 'Callisto',  radius: 2_410.3, a: 1_882_709, period: 16.689018, color: '#7a6f62' },
+  { id: 'mimas',     parent: 'saturn',  name: 'Mimas',     radius: 198.2,   a: 185_539,   period: 0.942422,  color: '#c4c1bb' },
+  { id: 'enceladus', parent: 'saturn',  name: 'Enceladus', radius: 252.1,   a: 237_948,   period: 1.370218,  color: '#f1f3f5' },
+  { id: 'tethys',    parent: 'saturn',  name: 'Tethys',    radius: 531.1,   a: 294_619,   period: 1.887802,  color: '#dcdad4' },
+  { id: 'dione',     parent: 'saturn',  name: 'Dione',     radius: 561.4,   a: 377_396,   period: 2.736915,  color: '#cfccc5' },
+  { id: 'rhea',      parent: 'saturn',  name: 'Rhea',      radius: 763.8,   a: 527_108,   period: 4.518212,  color: '#c8c4bb' },
+  { id: 'titan',     parent: 'saturn',  name: 'Titan',     radius: 2_574.7, a: 1_221_870, period: 15.945421, color: '#d6a24c' },
+  { id: 'iapetus',   parent: 'saturn',  name: 'Iapetus',   radius: 734.5,   a: 3_560_820, period: 79.3215,   color: '#9c8b72' },
+  { id: 'miranda',   parent: 'uranus',  name: 'Miranda',   radius: 235.8,   a: 129_390,   period: 1.413479,  color: '#b9b8b5' },
+  { id: 'ariel',     parent: 'uranus',  name: 'Ariel',     radius: 578.9,   a: 191_020,   period: 2.520379,  color: '#c9c7c2' },
+  { id: 'umbriel',   parent: 'uranus',  name: 'Umbriel',   radius: 584.7,   a: 266_000,   period: 4.144177,  color: '#8a8782' },
+  { id: 'titania',   parent: 'uranus',  name: 'Titania',   radius: 788.9,   a: 435_910,   period: 8.705872,  color: '#b8aea4' },
+  { id: 'oberon',    parent: 'uranus',  name: 'Oberon',    radius: 761.4,   a: 583_520,   period: 13.463239, color: '#a69a8e' },
+  { id: 'triton',    parent: 'neptune', name: 'Triton',    radius: 1_353.4, a: 354_759,   period: -5.876854, color: '#d2c3b8' },
+];

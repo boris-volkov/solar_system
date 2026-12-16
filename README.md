@@ -20,5 +20,5 @@ then open http://localhost:8000.
 
 - Scroll or pinch to zoom into whatever is in the middle of the screen
 - Drag to pan, right-drag or shift-drag to rotate (two-finger twist on touch)
-- Planets too small to see are marked by an arrow, never by a dot
+- Planets and major moons too small to see are marked by an arrow, never by a dot
 - Space pauses, `,` and `.` change time speed (starts in real time), `t` jumps back to now

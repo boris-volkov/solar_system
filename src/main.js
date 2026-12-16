@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BODIES, poleVector } from './bodies.js';
+import { BODIES, MOONS, poleVector } from './bodies.js';
 import { AU_KM, centuriesSinceJ2000, planetState, pointOnOrbit } from './orbits.js';
 import { ringTexture, glowTexture } from './textures.js';
 
@@ -83,8 +83,48 @@ const bodies = BODIES.map((def) => {
   return body;
 });
 const sun = bodies[0];
+const byId = Object.fromEntries(bodies.map((b) => [b.def.id, b]));
+const planetCount = bodies.length;
 
-function makeOrbitLine(color) {
+// --- Moons -----------------------------------------------------------------
+const DEG = Math.PI / 180;
+for (const def of MOONS) {
+  const parent = byId[def.parent];
+  const body = { def, parent, world: [0, 0, 0], spin: 0, isMoon: true };
+  body.tilt = new THREE.Group();
+  scene.add(body.tilt);
+  body.mesh = new THREE.Mesh(sphereGeo, new THREE.MeshStandardMaterial({
+    color: new THREE.Color(def.color), roughness: 0.95, metalness: 0,
+  }));
+  body.mesh.scale.setScalar(def.radius);
+  body.tilt.add(body.mesh);
+  body.frame = moonFrame(def, parent);
+  body.phase0 = def.id === 'moon' ? 0 : hash(def.id) * 2 * Math.PI;
+  body.orbit = makeOrbitLine(def.color, 0.6);
+  bodies.push(body);
+}
+
+/** Circular orbit frame (ecliptic coordinates, as pointOnOrbit expects). */
+function moonFrame(def, parent) {
+  let P, Q;
+  if (def.id === 'moon') {
+    P = [1, 0, 0]; Q = [0, 1, 0]; // replaced every frame: the Moon's node drifts
+  } else {
+    // The planet's equatorial plane. three.js (x, y, z) -> ecliptic (x, -z, y).
+    const [px, py, pz] = poleVector(parent.def.pole);
+    const n = [px, -pz, py];
+    P = normalize(cross([0, 0, 1], n));
+    Q = cross(n, P);
+    if (def.period < 0) Q = Q.map((v) => -v); // retrograde
+  }
+  return { a: def.a, b: def.a, e: 0, P, Q };
+}
+
+function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+function normalize(v) { const l = Math.hypot(...v); return v.map((x) => x / l); }
+function hash(str) { let h = 2166136261; for (const ch of str) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return (h >>> 0) / 4294967296; }
+
+function makeOrbitLine(color, brightness = 1) {
   const n = ORBIT_SEGMENTS + 1;
   const geo = new THREE.BufferGeometry();
   const positions = new Float32Array(n * 3);
@@ -98,7 +138,7 @@ function makeOrbitLine(color) {
     us[k] = u * u * u;
     // Bright trail behind the planet, fading around the orbit; dimmer ahead.
     const a = us[k] <= 0 ? 0.08 + 0.5 * (1 + us[k]) ** 2 : 0.08 + 0.18 * (1 - us[k]) ** 2;
-    colors.set([c.r, c.g, c.b, a], k * 4);
+    colors.set([c.r, c.g, c.b, a * brightness], k * 4);
   }
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 4));
@@ -118,19 +158,44 @@ function updateBodies() {
   const T = centuriesSinceJ2000(new Date(simTime));
   const days = (simTime - Date.UTC(2000, 0, 1, 12)) / DAY_MS;
   for (const b of bodies) {
+    if (b.isMoon) { updateMoon(b, days); continue; }
     b.spin = ((days * 24) / b.def.rotation) * Math.PI * 2 % (Math.PI * 2);
     if (b.def.id === 'sun') continue;
     const st = planetState(b.def.id, T);
     b.world = st.pos;
     b.state = st;
+    b.origin = [0, 0, 0];
   }
 }
 
+function updateMoon(b, days) {
+  const f = b.frame;
+  let angle;
+  if (b.def.id === 'moon') {
+    // Mean elements of the Moon: good to a few degrees, ignoring eccentricity.
+    const L = (218.316 + 13.176396 * days) * DEG;
+    const node = (125.08 - 0.0529538 * days) * DEG;
+    const i = 5.145 * DEG;
+    f.P = [Math.cos(node), Math.sin(node), 0];
+    f.Q = [-Math.sin(node) * Math.cos(i), Math.cos(node) * Math.cos(i), Math.sin(i)];
+    angle = L - node;
+  } else {
+    angle = b.phase0 + (2 * Math.PI * days) / Math.abs(b.def.period);
+  }
+  angle %= 2 * Math.PI;
+  const off = pointOnOrbit(f, angle, [0, 0, 0]);
+  const p = b.parent.world;
+  b.world = [p[0] + off[0], p[1] + off[1], p[2] + off[2]];
+  b.state = { E: angle, frame: f };
+  b.origin = p;
+}
+
 function writeOrbitGeometry(b) {
-  // Vertices are stored relative to the planet so precision is best near it.
+  // Vertices are stored relative to the body so precision is best near it.
   const { line, us, tmp } = b.orbit;
   const arr = line.geometry.attributes.position.array;
-  const E0 = b.state.E, [px, py, pz] = b.world;
+  const E0 = b.state.E;
+  const px = b.world[0] - b.origin[0], py = b.world[1] - b.origin[1], pz = b.world[2] - b.origin[2];
   for (let k = 0; k < us.length; k++) {
     pointOnOrbit(b.state.frame, E0 + Math.PI * us[k], tmp);
     arr[k * 3] = tmp[0] - px; arr[k * 3 + 1] = tmp[1] - py; arr[k * 3 + 2] = tmp[2] - pz;
@@ -243,11 +308,12 @@ for (const b of bodies) {
   const arrow = document.createElement('div');
   arrow.className = 'arrow';
   arrow.style.setProperty('--c', b.def.color);
-  arrow.innerHTML = '<svg viewBox="0 0 14 12" width="14" height="12"><path d="M0 0 L14 6 L0 12 L4 6 Z"/></svg>';
+  arrow.innerHTML = '<svg viewBox="0 0 12 14"><path d="M0 0 L6 4 L12 0 L6 14 Z"/></svg>';
   const label = document.createElement('div');
   label.className = 'marker-label';
   label.style.setProperty('--c', b.def.color);
   label.textContent = b.def.name;
+  if (b.isMoon) { arrow.classList.add('moon'); label.classList.add('moon'); }
   markerLayer.append(arrow, label);
   b.arrow = arrow; b.label = label;
 }
@@ -257,30 +323,36 @@ function updateArrows(w, h) {
   const pxPerRad = h / 2 / Math.tan((camera.fov * Math.PI) / 360);
   const L = 8, T = 8, Rt = w - 8, B = h - 8;
   const placed = [];
+  // Planets come before moons in the list, so their screen spots are known
+  // by the time a moon checks whether it can be told apart from its planet.
   for (const b of bodies) {
     // Camera-space position: x right, y up, -z forward.
     tmpV.copy(b.tilt.position).applyMatrix4(camera.matrixWorldInverse);
     const dist = tmpV.length();
-    const rPx = (b.def.radius / dist) * pxPerRad;
-    if (rPx >= ARROW_BELOW_PX) { hide(b); continue; }
-
-    let x, y, angle, lx, ly, onScreen = false;
+    b.rPx = (b.def.radius / dist) * pxPerRad;
+    b.onScreen = false;
     if (tmpV.z < 0) {
-      const sx = (tmpV.x / -tmpV.z) * pxPerRad + w / 2;
-      const sy = (-tmpV.y / -tmpV.z) * pxPerRad + h / 2;
-      if (sx > L && sx < Rt && sy > T && sy < B) {
-        x = sx; y = sy; angle = 90; lx = x; ly = y - 30; onScreen = true;
-      }
+      b.sx = (tmpV.x / -tmpV.z) * pxPerRad + w / 2;
+      b.sy = (-tmpV.y / -tmpV.z) * pxPerRad + h / 2;
+      b.onScreen = b.sx > L && b.sx < Rt && b.sy > T && b.sy < B;
     }
-    if (!onScreen) { hide(b); continue; }
+    let show = b.onScreen && b.rPx < ARROW_BELOW_PX;
+    if (show && b.isMoon) {
+      // Hide a moon's arrow while it still sits on top of its planet.
+      const p = b.parent;
+      const sep = Math.hypot(b.sx - p.sx, b.sy - p.sy);
+      show = p.sx !== undefined && sep > Math.max(14, p.rPx + 8);
+    }
+    if (!show) { b.arrow.style.display = 'none'; b.label.style.display = 'none'; continue; }
+
+    const lx = b.sx, ly = b.sy - (b.isMoon ? 24 : 30);
     b.arrow.style.display = '';
-    b.arrow.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(${angle.toFixed(1)}deg)`;
+    b.arrow.style.transform = `translate(${b.sx.toFixed(1)}px, ${b.sy.toFixed(1)}px)`;
     const crowded = placed.some(([px, py]) => Math.abs(px - lx) < 64 && Math.abs(py - ly) < 16);
     b.label.style.display = crowded ? 'none' : '';
     b.label.style.transform = `translate(${lx.toFixed(1)}px, ${ly.toFixed(1)}px)`;
     if (!crowded) placed.push([lx, ly]);
   }
-  function hide(b) { b.arrow.style.display = 'none'; b.label.style.display = 'none'; }
 }
 
 // --- HUD -------------------------------------------------------------------
