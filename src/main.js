@@ -237,9 +237,9 @@ function updateCamera(dt) {
   view.forward.negate();
 }
 
-/** km per screen pixel at the centre's depth. */
-function kmPerPixel() {
-  return (2 * view.dist * Math.tan((camera.fov * Math.PI) / 360)) / window.innerHeight;
+/** km per screen pixel at a given depth (the pivot's by default). */
+function kmPerPixel(depth = view.dist) {
+  return (2 * depth * Math.tan((camera.fov * Math.PI) / 360)) / window.innerHeight;
 }
 
 function pan(dxPx, dyPx) {
@@ -278,6 +278,48 @@ function reanchor() {
   view.dist = t;
   view.distTarget = t * ratio;
   view.minDist = best ? best.min : MIN_DIST_EMPTY;
+}
+
+/**
+ * The body nearest the line of sight, and its depth t along that line.
+ * Bodies visible as discs win over ones only marked by an arrow.
+ */
+function findAnchor() {
+  const cam = view.camWorld, f = view.forward;
+  const w = window.innerWidth, h = window.innerHeight;
+  const pxPerRad = h / 2 / Math.tan((camera.fov * Math.PI) / 360);
+  let best = null;
+  for (const b of bodies) {
+    const rel = [b.world[0] - cam[0], b.world[1] - cam[1], b.world[2] - cam[2]];
+    const depth = rel[0] * f.x + rel[1] * f.y + rel[2] * f.z;
+    if (depth <= 0) continue;
+    const perp = Math.sqrt(Math.max(0, rel[0] ** 2 + rel[1] ** 2 + rel[2] ** 2 - depth * depth));
+    const R = b.def.radius;
+    const rPx = (R / depth) * pxPerRad;
+    const disc = rPx >= ARROW_BELOW_PX;
+    const gapPx = (perp / depth) * pxPerRad - rPx;
+    if (gapPx > (disc ? Math.hypot(w, h) / 2 : h / 4)) continue;
+    const gap = Math.max(0, perp - R);
+    if (best && (best.disc !== disc ? best.disc : best.gap <= gap)) continue;
+    // Once the planet overfills the screen, turn about the surface point instead.
+    const onSurface = perp < R && rPx > Math.min(w, h) / 2;
+    best = { disc, gap, t: onSurface ? depth - Math.sqrt(R * R - perp * perp) : depth };
+  }
+  return best;
+}
+
+/**
+ * Rotation should turn about what you're looking at, but panning leaves the
+ * pivot at an arbitrary depth. Slide it along the line of sight to the anchor's
+ * depth (the camera doesn't move, so there's no jump).
+ */
+function anchorRotation() {
+  const best = findAnchor();
+  if (!best) return;
+  const ratio = view.distTarget / view.dist;
+  view.center = view.camWorld.map((v, i) => v + view.forward.getComponent(i) * best.t);
+  view.dist = best.t;
+  view.distTarget = best.t * ratio;
 }
 
 function zoomBy(factor) {
@@ -355,6 +397,69 @@ function updateArrows(w, h) {
   }
 }
 
+// --- Minimap ---------------------------------------------------------------
+// The whole system seen from above, to scale, turned so that right on the map
+// is right on the screen. The red box is the size of the current view; below
+// MINIMAP_MIN_BOX it stops shrinking so it can still be found.
+const MINIMAP_RADIUS = 32 * AU_KM;
+const MINIMAP_MIN_BOX = 7;
+const MINIMAP_SEGMENTS = 96;
+const minimap = document.getElementById('minimap');
+const mapCtx = minimap.getContext('2d');
+
+/** How far ahead the thing being looked at is, whatever depth the pivot has. */
+function viewDepth() {
+  const anchor = findAnchor();
+  if (anchor && anchor.disc) return anchor.t;
+  // Otherwise where the line of sight meets the ecliptic, unless it skims it.
+  const t = -view.camWorld[1] / view.forward.y;
+  return Math.abs(view.forward.y) > 0.15 && t > 0 && t < MAX_DIST ? t : view.dist;
+}
+
+function drawMinimap() {
+  const size = minimap.clientWidth, dpr = Math.min(window.devicePixelRatio, 2);
+  const px = Math.round(size * dpr);
+  if (minimap.width !== px) { minimap.width = px; minimap.height = px; }
+  mapCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  mapCtx.clearRect(0, 0, size, size);
+
+  const s = size / 2 / MINIMAP_RADIUS;
+  const cy = Math.cos(view.yaw), sy = Math.sin(view.yaw);
+  const toMap = (p) => [size / 2 + (p[0] * cy - p[2] * sy) * s, size / 2 + (p[0] * sy + p[2] * cy) * s];
+
+  const tmp = [0, 0, 0];
+  for (let i = 0; i < planetCount; i++) {
+    const b = bodies[i];
+    mapCtx.strokeStyle = mapCtx.fillStyle = b.def.color;
+    if (b.state) {
+      mapCtx.beginPath();
+      for (let k = 0; k < MINIMAP_SEGMENTS; k++) {
+        mapCtx.lineTo(...toMap(pointOnOrbit(b.state.frame, (k / MINIMAP_SEGMENTS) * 2 * Math.PI, tmp)));
+      }
+      mapCtx.closePath();
+      mapCtx.globalAlpha = 0.4;
+      mapCtx.lineWidth = 1;
+      mapCtx.stroke();
+      mapCtx.globalAlpha = 1;
+    }
+    mapCtx.beginPath();
+    mapCtx.arc(...toMap(b.world), 1.5, 0, 2 * Math.PI);
+    mapCtx.fill();
+  }
+
+  const t = viewDepth();
+  const [x, y] = toMap(view.camWorld.map((v, i) => v + view.forward.getComponent(i) * t));
+  const h = 2 * t * Math.tan((camera.fov * Math.PI) / 360) * s;
+  const halfW = Math.max(h * camera.aspect, MINIMAP_MIN_BOX) / 2, halfH = Math.max(h, MINIMAP_MIN_BOX) / 2;
+  // Keep every edge on the map, so the box frames it when zoomed right out.
+  const lo = 1.5, hi = size - 1.5, m = MINIMAP_MIN_BOX;
+  const x0 = clamp(x - halfW, lo, hi - m), x1 = clamp(x + halfW, lo + m, hi);
+  const y0 = clamp(y - halfH, lo, hi - m), y1 = clamp(y + halfH, lo + m, hi);
+  mapCtx.strokeStyle = '#ff3b3b';
+  mapCtx.lineWidth = 1.5;
+  mapCtx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+}
+
 // --- HUD -------------------------------------------------------------------
 const hudDate = document.getElementById('date');
 const hudSpeed = document.getElementById('speed');
@@ -378,7 +483,7 @@ function updateHud() {
   const d = new Date(simTime);
   hudDate.textContent = `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)} UTC`;
   hudSpeed.textContent = formatSpeed(SPEEDS[speedIndex]);
-  hudScale.textContent = `view ≈ ${formatDist(kmPerPixel() * window.innerWidth)} across`;
+  hudScale.textContent = `view ≈ ${formatDist(kmPerPixel(viewDepth()) * window.innerWidth)} across`;
 }
 
 // --- Input -----------------------------------------------------------------
@@ -391,6 +496,7 @@ canvas.addEventListener('pointerdown', (e) => {
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, rotate: e.button === 2 || e.shiftKey });
   if (pointers.size === 2) gesture = twoFinger();
+  if (pointers.size === 2 || pointers.get(e.pointerId).rotate) anchorRotation();
 });
 canvas.addEventListener('pointermove', (e) => {
   const p = pointers.get(e.pointerId);
@@ -457,6 +563,7 @@ function frame(now) {
   placeInScene();
   renderer.render(scene, camera);
   updateArrows(window.innerWidth, window.innerHeight);
+  drawMinimap();
   updateHud();
   requestAnimationFrame(frame);
 }
