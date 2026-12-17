@@ -303,7 +303,7 @@ function findAnchor() {
     if (best && (best.disc !== disc ? best.disc : best.gap <= gap)) continue;
     // Once the planet overfills the screen, turn about the surface point instead.
     const onSurface = perp < R && rPx > Math.min(w, h) / 2;
-    best = { disc, gap, t: onSurface ? depth - Math.sqrt(R * R - perp * perp) : depth };
+    best = { disc, gap, gapPx, t: onSurface ? depth - Math.sqrt(R * R - perp * perp) : depth };
   }
   return best;
 }
@@ -399,11 +399,12 @@ function updateArrows(w, h) {
 
 // --- Minimap ---------------------------------------------------------------
 // The whole system seen from above, to scale, turned so that right on the map
-// is right on the screen. The red box is the size of the current view; below
-// MINIMAP_MIN_BOX it stops shrinking so it can still be found.
+// is right on the screen. The red box is the size of the current view, shrinking
+// to a point (MINIMAP_MIN_BOX plus its outline, about 2px) when zoomed in.
 const MINIMAP_RADIUS = 32 * AU_KM;
-const MINIMAP_MIN_BOX = 7;
+const MINIMAP_MIN_BOX = 0.5;
 const MINIMAP_SEGMENTS = 96;
+const DEPTH_EASE_PX = 60;
 const minimap = document.getElementById('minimap');
 const mapCtx = minimap.getContext('2d');
 
@@ -413,10 +414,14 @@ function viewDepth() {
   if (anchor && anchor.disc) return anchor.t;
   // Otherwise where the line of sight meets the ecliptic, unless it skims it.
   const t = -view.camWorld[1] / view.forward.y;
-  return Math.abs(view.forward.y) > 0.15 && t > 0 && t < MAX_DIST ? t : view.dist;
+  const plane = Math.abs(view.forward.y) > 0.15 && t > 0 && t < MAX_DIST ? t : view.dist;
+  // Planets sit a little off the ecliptic, so ease onto one nearing the centre.
+  const near = anchor ? clamp(1 - anchor.gapPx / DEPTH_EASE_PX, 0, 1) : 0;
+  return near > 0 ? plane * (anchor.t / plane) ** near : plane;
 }
 
 function drawMinimap() {
+  if (minimap.hidden) return;
   const size = minimap.clientWidth, dpr = Math.min(window.devicePixelRatio, 2);
   const px = Math.round(size * dpr);
   if (minimap.width !== px) { minimap.width = px; minimap.height = px; }
